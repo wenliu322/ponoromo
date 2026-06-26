@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🍅 番茄钟</title>
+<style>
+  :root {
+    --work: #e74c3c;
+    --short-break: #2ecc71;
+    --long-break: #3498db;
+    --bg: #1a1a2e;
+    --card: #16213e;
+    --text: #eee;
+    --muted: #8892b0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex; align-items: center; justify-content: center;
+    min-height: 100vh; user-select: none;
+  }
+  .container {
+    background: var(--card);
+    border-radius: 24px;
+    padding: 48px 40px;
+    text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,.4);
+    min-width: 380px;
+  }
+  .modes {
+    display: flex; gap: 8px; margin-bottom: 36px;
+    background: rgba(255,255,255,.05); border-radius: 12px; padding: 6px;
+  }
+  .mode-btn {
+    flex: 1; padding: 10px 8px; border: none; border-radius: 8px;
+    font-size: 14px; cursor: pointer; color: var(--muted);
+    background: transparent; transition: all .2s;
+    font-weight: 600;
+  }
+  .mode-btn.active {
+    background: rgba(255,255,255,.1); color: #fff;
+  }
+  .mode-btn:hover:not(.active) { color: #ccc; }
+  .timer-ring {
+    position: relative; width: 260px; height: 260px; margin: 0 auto 32px;
+  }
+  .timer-ring svg { transform: rotate(-90deg); }
+  .timer-ring .bg { fill: none; stroke: rgba(255,255,255,.08); stroke-width: 8; }
+  .timer-ring .progress {
+    fill: none; stroke-width: 8; stroke-linecap: round;
+    transition: stroke-dashoffset 1s linear, stroke .3s;
+  }
+  .time-display {
+    position: absolute; inset: 0; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+  }
+  .time-text {
+    font-size: 64px; font-weight: 300; letter-spacing: 4px;
+    font-variant-numeric: tabular-nums; font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+  }
+  .state-label { font-size: 14px; color: var(--muted); margin-top: 4px; }
+  .controls { display: flex; gap: 16px; justify-content: center; margin-bottom: 32px; }
+  .ctrl-btn {
+    width: 56px; height: 56px; border-radius: 50%; border: 2px solid rgba(255,255,255,.2);
+    background: transparent; color: #fff; font-size: 22px; cursor: pointer;
+    transition: all .2s; display: flex; align-items: center; justify-content: center;
+  }
+  .ctrl-btn:hover { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.4); }
+  .ctrl-btn.play { width: 64px; height: 64px; font-size: 26px; border-color: rgba(255,255,255,.4); }
+  .ctrl-btn.play:hover { background: rgba(255,255,255,.15); }
+  .stats { display: flex; gap: 24px; justify-content: center; }
+  .stat { text-align: center; }
+  .stat .num { font-size: 28px; font-weight: 700; }
+  .stat .label { font-size: 12px; color: var(--muted); margin-top: 4px; text-transform: uppercase; letter-spacing: 1px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="modes">
+    <button class="mode-btn active" data-mode="work">🍅 工作</button>
+    <button class="mode-btn" data-mode="short">☕ 短休息</button>
+    <button class="mode-btn" data-mode="long">🌿 长休息</button>
+  </div>
+
+  <div class="timer-ring">
+    <svg width="260" height="260" viewBox="0 0 260 260">
+      <circle class="bg" cx="130" cy="130" r="120"/>
+      <circle class="progress" id="progress" cx="130" cy="130" r="120"
+              stroke-dasharray="753.98" stroke-dashoffset="0"/>
+    </svg>
+    <div class="time-display">
+      <div class="time-text" id="timer">25:00</div>
+      <div class="state-label" id="stateLabel">准备开始</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button class="ctrl-btn" id="resetBtn" title="重置">↺</button>
+    <button class="ctrl-btn play" id="playBtn" title="开始">▶</button>
+    <button class="ctrl-btn" id="skipBtn" title="跳过">⏭</button>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="num" id="completed">0</div><div class="label">完成</div></div>
+    <div class="stat"><div class="num" id="sessionCount">1 / 4</div><div class="label">第 N 轮</div></div>
+  </div>
+</div>
+
+<script>
+  const TIMES = { work: 25 * 60, short: 5 * 60, long: 15 * 60 };
+  const LABELS = { work: '专注工作', short: '短暂休息', long: '长休息' };
+  const COLORS = { work: '#e74c3c', short: '#2ecc71', long: '#3498db' };
+
+  const CIRCUMFERENCE = 2 * Math.PI * 120; // ~753.98
+
+  let mode = 'work';
+  let totalSeconds = TIMES[mode];
+  let remaining = totalSeconds;
+  let timerId = null;
+  let completedCount = 0;
+  let sessionInRound = 1;
+
+  const $timer = document.getElementById('timer');
+  const $stateLabel = document.getElementById('stateLabel');
+  const $progress = document.getElementById('progress');
+  const $playBtn = document.getElementById('playBtn');
+  const $resetBtn = document.getElementById('resetBtn');
+  const $skipBtn = document.getElementById('skipBtn');
+  const $completed = document.getElementById('completed');
+  const $sessionCount = document.getElementById('sessionCount');
+
+  function format(sec) {
+    const m = Math.floor(sec / 60).toString().padStart(2, '0');
+    const s = (sec % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  }
+
+  function updateDisplay() {
+    $timer.textContent = format(remaining);
+    const fraction = remaining / totalSeconds;
+    $progress.style.strokeDashoffset = CIRCUMFERENCE * (1 - fraction);
+    $progress.style.stroke = COLORS[mode];
+    if (!timerId) {
+      $stateLabel.textContent = remaining === totalSeconds ? '准备开始' : '已暂停';
+    } else {
+      $stateLabel.textContent = LABELS[mode];
+    }
+  }
+
+  function setMode(newMode) {
+    mode = newMode;
+    totalSeconds = TIMES[mode];
+    remaining = totalSeconds;
+    stopTimer();
+    updateDisplay();
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+    $playBtn.textContent = '▶';
+  }
+
+  function stopTimer() {
+    if (timerId) { clearInterval(timerId); timerId = null; }
+  }
+
+  function tick() {
+    if (remaining <= 0) {
+      stopTimer();
+      onComplete();
+      return;
+    }
+    remaining--;
+    updateDisplay();
+  }
+
+  function onComplete() {
+    if (mode === 'work') {
+      completedCount++;
+      $completed.textContent = completedCount;
+      sessionInRound++;
+      if (sessionInRound > 4) {
+        sessionInRound = 1;
+        setMode('long');
+      } else {
+        setMode('short');
+      }
+    } else {
+      setMode('work');
+    }
+    $sessionCount.textContent = `${sessionInRound} / 4`;
+    // Auto-start next session
+    play();
+    // Notification
+    if (Notification.permission === 'granted') {
+      new Notification('🍅 番茄钟', { body: mode === 'work' ? '时间到！开始工作吧~' : '休息时间结束！' });
+    }
+  }
+
+  function play() {
+    if (timerId) return;
+    if (remaining <= 0) {
+      if (mode === 'work') { onComplete(); } else { setMode('work'); }
+    }
+    timerId = setInterval(tick, 1000);
+    $playBtn.textContent = '⏸';
+    updateDisplay();
+  }
+
+  function pause() {
+    stopTimer();
+    $playBtn.textContent = '▶';
+    updateDisplay();
+  }
+
+  function toggle() {
+    timerId ? pause() : play();
+  }
+
+  function reset() {
+    stopTimer();
+    remaining = totalSeconds;
+    $playBtn.textContent = '▶';
+    updateDisplay();
+  }
+
+  function skip() {
+    stopTimer();
+    remaining = 0;
+    onComplete();
+  }
+
+  // Event listeners
+  $playBtn.addEventListener('click', toggle);
+  $resetBtn.addEventListener('click', reset);
+  $skipBtn.addEventListener('click', skip);
+
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); toggle(); }
+    if (e.code === 'KeyR') { reset(); }
+    if (e.code === 'KeyS') { skip(); }
+  });
+
+  // Request notification permission
+  if (Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+
+  // Init
+  $progress.style.strokeDasharray = CIRCUMFERENCE;
+  $progress.style.stroke = COLORS[mode];
+  updateDisplay();
+</script>
+</body>
+</html>
